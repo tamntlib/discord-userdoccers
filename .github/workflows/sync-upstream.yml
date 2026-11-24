@@ -1,0 +1,55 @@
+name: Sync Upstream
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    if: github.repository == 'tamntlib/discord-userdoccers'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Sync master from upstream (preserving fork workflows)
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git remote add upstream https://github.com/discord-userdoccers/discord-userdoccers.git
+          git fetch --no-tags upstream master
+
+          if git merge-base --is-ancestor upstream/master HEAD; then
+            echo "Already up to date with upstream/master ($(git rev-parse --short upstream/master))."
+            exit 0
+          fi
+
+          # Merge upstream content while keeping .github/workflows/ identical to HEAD
+          # so built-in GITHUB_TOKEN (contents: write, no workflows scope) can always push.
+          git merge --no-ff --no-commit -X theirs upstream/master || true
+
+          git reset HEAD -- .github/workflows
+          git clean -fd -- .github/workflows
+          git checkout HEAD -- .github/workflows
+
+          if [ -n "$(git diff --name-only --diff-filter=U)" ]; then
+            echo "Unresolved conflicts outside .github/workflows/:" >&2
+            git diff --name-only --diff-filter=U >&2
+            exit 1
+          fi
+
+          git commit --allow-empty -m "chore: sync upstream master ($(git rev-parse --short upstream/master))"
+          git push origin HEAD:master
